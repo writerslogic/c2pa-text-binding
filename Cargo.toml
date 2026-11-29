@@ -2,8 +2,8 @@
 name = "c2pa-text-binding"
 version = "0.3.0"
 edition = "2021"
-# One MSRV across the crate family; verified with `cargo +1.87 check`.
-rust-version = "1.87"
+# MSRV raised to 1.89 by c2pa 0.89.4 and zip 9.x (security fixes); verified with `cargo +1.89 check`.
+rust-version = "1.89"
 description = "C2PA soft binding and content fingerprinting for text assets (watermark + fingerprint family)"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/writerslogic/c2pa-text-binding"
