@@ -170,8 +170,9 @@ fn parse_minhash(value_hex: &str) -> Option<MinHash> {
         return None;
     }
     let mut sig = [0u64; minhash::NUM_PERM];
-    for (word, chunk) in sig.iter_mut().zip(bytes.chunks_exact(8)) {
-        *word = u64::from_be_bytes(chunk.try_into().expect("chunk is 8 bytes"));
+    let (chunks, _) = bytes.as_chunks::<8>();
+    for (word, chunk) in sig.iter_mut().zip(chunks) {
+        *word = u64::from_be_bytes(*chunk);
     }
     Some(MinHash::from_signature(sig))
 }
