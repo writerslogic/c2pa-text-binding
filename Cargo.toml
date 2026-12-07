@@ -1,6 +1,6 @@
 [package]
 name = "c2pa-text-binding"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 # MSRV raised to 1.89 by c2pa 0.89.4 and zip 9.x (security fixes); verified with `cargo +1.89 check`.
 rust-version = "1.89"
