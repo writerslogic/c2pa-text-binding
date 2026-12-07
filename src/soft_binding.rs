@@ -3,18 +3,24 @@
 //! The `c2pa.soft-binding` assertion emitted for each algorithm in this family.
 //!
 //! This builds the normative `soft-binding-map` from the C2PA specification
-//! (`soft-binding.cddl`) as deterministic CBOR. The structure mirrors the
-//! `c2pa-rs` reference reader's `SoftBinding` type field-for-field, so the bytes
-//! produced here deserialize directly into that reader — see
-//! `tests/c2pa_roundtrip.rs`, which decodes them with the exact CBOR codec
-//! (`c2pa_cbor`) that `c2pa-rs` uses and reconstructs its `SoftBinding`.
+//! 2.5 (`soft-binding.cddl`) as deterministic CBOR.
 //!
-//! Per the CDDL, a block's `value` is algorithm-specific. The reference reader
-//! types it as a text string, so every value here is the algorithm's hex
-//! encoding (the same hex the registry descriptions record). Window scopes for
-//! the surface fingerprint are carried as textual character ranges
-//! (`region-of-interest.cddl` `Textual`); the offsets are into the algorithm's
-//! normalized character stream, which is where the fingerprint is computed.
+//! Per the CDDL a block's `value` is a CBOR byte string (`bstr`) in the
+//! algorithm's own format. [`SoftBinding::to_cbor`] therefore emits each value
+//! as a byte string. In memory, [`Block::value`] keeps the lowercase hex of
+//! those bytes, the same hex the registry descriptions record.
+//!
+//! Compatibility: `c2pa-rs` releases up to the 0.89 line typed `value` as a text
+//! string, and the newer `serde_bytes` typing only tolerates text by reading it
+//! as ASCII bytes. [`SoftBinding::from_cbor`] accepts both the byte string and the
+//! legacy hex text string. [`SoftBinding::to_cbor_legacy_text`] is an explicit
+//! opt-in that emits the legacy text form for readers that still require it; it
+//! is not conformant to `soft-binding.cddl`.
+//!
+//! Window scopes for the surface fingerprint are carried as textual character
+//! ranges (`regions-of-interest.cddl` `text-selector-map`, CBOR `int`); the
+//! offsets are into the algorithm's normalized character stream, which is where
+//! the fingerprint is computed.
 //!
 //! Emitting an assertion is not signing it: [`to_cbor`] returns the assertion
 //! bytes, which the caller signs with [`crate::manifest::sign_cose`]. Presence
@@ -70,12 +76,53 @@ pub struct SoftBinding {
     pub pad: Vec<u8>,
 }
 
+/// Serde adapter: hex in memory, CBOR byte string on the wire; reads either a
+/// byte string or a legacy text string.
+mod value_codec {
+    use serde::{de, ser, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(hex_value: &str, ser: S) -> Result<S::Ok, S::Error> {
+        let bytes = hex::decode(hex_value)
+            .map_err(|e| ser::Error::custom(format!("soft-binding value is not hex: {e}")))?;
+        ser.serialize_bytes(&bytes)
+    }
+
+    struct Visitor;
+
+    impl de::Visitor<'_> for Visitor {
+        type Value = String;
+
+        fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("a byte string (or legacy hex text string)")
+        }
+
+        fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<String, E> {
+            Ok(hex::encode(v))
+        }
+
+        fn visit_byte_buf<E: de::Error>(self, v: Vec<u8>) -> Result<String, E> {
+            Ok(hex::encode(v))
+        }
+
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<String, E> {
+            Ok(v.to_string())
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+        de.deserialize_any(Visitor)
+    }
+}
+
 /// A single `soft-binding-block-map`: a scope plus the value over that scope.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Block {
     /// Where in the content this value applies.
     pub scope: Scope,
-    /// The algorithm-specific value (hex) over this block of content.
+    /// Lowercase hex of the algorithm-specific value bytes over this block of
+    /// content. On the wire this is a CBOR byte string; serialization fails if
+    /// the string is not valid hex.
+    #[serde(with = "value_codec")]
     pub value: String,
 }
 
@@ -139,9 +186,9 @@ pub struct TextSelector {
     /// Sub-resource fragment identifier; empty for plain text.
     pub fragment: String,
     /// Start character offset into the normalized stream.
-    pub start: Option<i32>,
+    pub start: Option<i64>,
     /// End character offset (exclusive) into the normalized stream.
-    pub end: Option<i32>,
+    pub end: Option<i64>,
 }
 
 impl SoftBinding {
@@ -169,11 +216,11 @@ impl SoftBinding {
         let end = start.checked_add(len).ok_or_else(|| {
             Error::InvalidInput("soft-binding window range overflows usize".into())
         })?;
-        let s = i32::try_from(start).map_err(|_| {
-            Error::InvalidInput(format!("soft-binding window start {start} exceeds i32"))
+        let s = i64::try_from(start).map_err(|_| {
+            Error::InvalidInput(format!("soft-binding window start {start} exceeds i64"))
         })?;
-        let e = i32::try_from(end).map_err(|_| {
-            Error::InvalidInput(format!("soft-binding window end {end} exceeds i32"))
+        let e = i64::try_from(end).map_err(|_| {
+            Error::InvalidInput(format!("soft-binding window end {end} exceeds i64"))
         })?;
         self.blocks.push(Block {
             scope: Scope {
@@ -198,7 +245,8 @@ impl SoftBinding {
         Ok(())
     }
 
-    /// Serialize to deterministic CBOR (the assertion payload to be signed).
+    /// Serialize to deterministic CBOR (the assertion payload to be signed), with
+    /// each block `value` as a CBOR byte string as `soft-binding.cddl` requires.
     pub fn to_cbor(&self) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();
         ciborium::into_writer(self, &mut out)
@@ -206,7 +254,46 @@ impl SoftBinding {
         Ok(out)
     }
 
+    /// Serialize with each block `value` as a hex text string, the form older
+    /// `c2pa-rs` readers require. Not conformant to `soft-binding.cddl`, which
+    /// types `value` as `bstr`; use only for such readers.
+    pub fn to_cbor_legacy_text(&self) -> Result<Vec<u8>, Error> {
+        #[derive(Serialize)]
+        struct LegacyBlock<'a> {
+            scope: &'a Scope,
+            value: &'a str,
+        }
+        #[derive(Serialize)]
+        struct Legacy<'a> {
+            alg: &'a str,
+            blocks: Vec<LegacyBlock<'a>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            name: &'a Option<String>,
+            #[serde(with = "serde_bytes")]
+            pad: &'a [u8],
+        }
+        let legacy = Legacy {
+            alg: &self.alg,
+            blocks: self
+                .blocks
+                .iter()
+                .map(|b| LegacyBlock {
+                    scope: &b.scope,
+                    value: &b.value,
+                })
+                .collect(),
+            name: &self.name,
+            pad: &self.pad,
+        };
+        let mut out = Vec::new();
+        ciborium::into_writer(&legacy, &mut out)
+            .map_err(|e| Error::GenerationFailed(format!("soft-binding CBOR encode: {e}")))?;
+        Ok(out)
+    }
+
     /// Parse a soft-binding assertion back from CBOR (for verifiers and tests).
+    /// A block `value` may be a byte string (specified) or a hex text string
+    /// (legacy); either is exposed as hex in [`Block::value`].
     pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
         let decoded: Self = ciborium::from_reader(bytes)
             .map_err(|e| Error::InvalidInput(format!("soft-binding CBOR decode: {e}")))?;
@@ -323,10 +410,77 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn window_offsets_fail_instead_of_clamping() {
         let mut sb = SoftBinding::whole(ALG_FINGERPRINT, "00".into());
         assert!(sb
-            .push_window(i32::MAX as usize + 1, 1, "11".into())
+            .push_window(i64::MAX as usize + 1, 1, "11".into())
+            .is_err());
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn offsets_beyond_i32_round_trip() {
+        // `text-selector-map` start/end are CBOR `int`, not 32-bit.
+        let mut sb = SoftBinding::whole(ALG_FINGERPRINT, "00".into());
+        let big = i32::MAX as usize + 1;
+        sb.push_window(big, 8, "11".into()).unwrap();
+        let back = SoftBinding::from_cbor(&sb.to_cbor().unwrap()).unwrap();
+        assert_eq!(back, sb);
+        let sel = &back.blocks[1].scope.region.as_ref().unwrap().region[0]
+            .text
+            .as_ref()
+            .unwrap()
+            .selectors[0]
+            .selector;
+        assert_eq!(sel.start, Some(big as i64));
+    }
+
+    fn block_value_item(cbor: &[u8]) -> ciborium::Value {
+        let v: ciborium::Value = ciborium::from_reader(cbor).unwrap();
+        let map = v.into_map().unwrap();
+        let blocks = map
+            .into_iter()
+            .find(|(k, _)| k.as_text() == Some("blocks"))
+            .unwrap()
+            .1
+            .into_array()
+            .unwrap();
+        let block = blocks[0].clone().into_map().unwrap();
+        block
+            .into_iter()
+            .find(|(k, _)| k.as_text() == Some("value"))
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn value_is_emitted_as_a_cbor_byte_string() {
+        // soft-binding.cddl (2.5): "value": bstr.
+        let sb = SoftBinding::whole(ALG_FINGERPRINT, "deadbeef".into());
+        let item = block_value_item(&sb.to_cbor().unwrap());
+        assert_eq!(item, ciborium::Value::Bytes(vec![0xde, 0xad, 0xbe, 0xef]));
+    }
+
+    #[test]
+    fn legacy_text_value_is_opt_in_and_still_readable() {
+        let sb = SoftBinding::whole(ALG_FINGERPRINT, "deadbeef".into());
+        let legacy = sb.to_cbor_legacy_text().unwrap();
+        assert_eq!(
+            block_value_item(&legacy),
+            ciborium::Value::Text("deadbeef".into())
+        );
+        // Both wire forms decode to the same in-memory binding.
+        assert_eq!(SoftBinding::from_cbor(&legacy).unwrap(), sb);
+        assert_eq!(SoftBinding::from_cbor(&sb.to_cbor().unwrap()).unwrap(), sb);
+    }
+
+    #[test]
+    fn non_hex_value_cannot_be_emitted_as_bytes() {
+        let sb = SoftBinding::whole(ALG_FINGERPRINT, "not-hex".into());
+        assert!(sb.to_cbor().is_err());
+        assert!(SoftBinding::whole(ALG_FINGERPRINT, "abc".into())
+            .to_cbor()
             .is_err());
     }
 }

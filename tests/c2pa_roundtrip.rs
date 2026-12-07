@@ -3,7 +3,7 @@
 //! Proof that the `c2pa.soft-binding` assertions this crate emits round-trip
 //! through the C2PA reference reader.
 //!
-//! The bytes from [`SoftBinding::to_cbor`] are decoded with `c2pa_cbor` — the
+//! The bytes from [`SoftBinding::to_cbor_legacy_text`] are decoded with `c2pa_cbor` — the
 //! exact CBOR codec `c2pa-rs` calls in `AssertionCbor::from_cbor_assertion` —
 //! into `c2pa::assertions::SoftBinding`, the reader's own assertion type. If the
 //! fields populate and re-encode identically, the assertion is well-formed for
@@ -46,7 +46,7 @@ fn fingerprint_assertion_roundtrips_through_c2pa() {
     let sb = soft_binding::from_fingerprint(&fp).unwrap();
     assert!(!fp.windows.is_empty(), "test text must exercise windows");
 
-    let bytes = sb.to_cbor().unwrap();
+    let bytes = sb.to_cbor_legacy_text().unwrap();
     let read = read_with_c2pa(&bytes);
 
     assert_eq!(read.alg.as_deref(), Some(ALG_FINGERPRINT));
@@ -77,7 +77,7 @@ fn fingerprint_assertion_roundtrips_through_c2pa() {
 #[test]
 fn structure_assertion_roundtrips_through_c2pa() {
     let sb = soft_binding::from_structure(&structure::compute(LONG));
-    let read = read_with_c2pa(&sb.to_cbor().unwrap());
+    let read = read_with_c2pa(&sb.to_cbor_legacy_text().unwrap());
     assert_eq!(read.alg.as_deref(), Some(ALG_STRUCTURE));
     assert_eq!(read.blocks.len(), 1);
     assert_eq!(read.blocks[0].value, structure::compute(LONG).to_hex());
@@ -87,7 +87,7 @@ fn structure_assertion_roundtrips_through_c2pa() {
 fn minhash_assertion_roundtrips_through_c2pa() {
     let mh = MinHash::compute(LONG);
     let sb = soft_binding::from_minhash(&mh);
-    let read = read_with_c2pa(&sb.to_cbor().unwrap());
+    let read = read_with_c2pa(&sb.to_cbor_legacy_text().unwrap());
     assert_eq!(read.alg.as_deref(), Some(ALG_MINHASH));
     assert_eq!(read.blocks.len(), 1);
     // Value is the 128 signature words, big-endian, hex: 128 * 8 * 2 chars.
@@ -101,7 +101,7 @@ fn minhash_assertion_roundtrips_through_c2pa() {
 fn watermark_assertion_roundtrips_through_c2pa() {
     let pointer = b"c2pa-manifest-01";
     let sb = soft_binding::from_watermark_pointer(pointer);
-    let read = read_with_c2pa(&sb.to_cbor().unwrap());
+    let read = read_with_c2pa(&sb.to_cbor_legacy_text().unwrap());
     assert_eq!(read.alg.as_deref(), Some(ALG_WATERMARK));
     assert_eq!(read.blocks.len(), 1);
     assert_eq!(read.blocks[0].value, hex::encode(pointer));
@@ -112,7 +112,7 @@ fn reencoding_from_reader_is_stable() {
     // Encode -> decode into the reader's type -> re-encode with the reader's
     // codec -> decode again: the reader's view is a fixed point.
     let sb = soft_binding::from_structure(&structure::compute(LONG));
-    let ours = sb.to_cbor().unwrap();
+    let ours = sb.to_cbor_legacy_text().unwrap();
     let read1 = read_with_c2pa(&ours);
     let reencoded = c2pa_cbor::to_vec(&read1).unwrap();
     let read2 = read_with_c2pa(&reencoded);

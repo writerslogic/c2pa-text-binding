@@ -1,12 +1,19 @@
-### c2pa-text-binding
+<!-- repo-header:start -->
+<img src="https://github.com/writerslogic.png?size=160" alt="c2pa-text-binding logo" width="120" align="left">
 
-C2PA soft binding and content fingerprinting for text assets.
+<h1>c2pa-text-binding</h1>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/writerslogic/c2pa-text-binding/ci.yml?branch=main&label=CI)](https://github.com/writerslogic/c2pa-text-binding/actions/workflows/ci.yml) [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/writerslogic/c2pa-text-binding)](https://securityscorecards.dev/viewer/?uri=github.com/writerslogic/c2pa-text-binding) [![crates.io](https://img.shields.io/crates/v/c2pa-text-binding.svg)](https://crates.io/crates/c2pa-text-binding) [![License](https://img.shields.io/crates/l/c2pa-text-binding.svg)](#license)
+<p><strong>C2PA soft binding and content fingerprinting for text assets</strong></p>
+
+<br clear="left">
+
+[![CI](https://img.shields.io/github/actions/workflow/status/writerslogic/c2pa-text-binding/ci.yml?style=flat-square&labelColor=20232a&branch=main&label=CI)](https://github.com/writerslogic/c2pa-text-binding/actions/workflows/ci.yml) [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/writerslogic/c2pa-text-binding?style=flat-square&labelColor=20232a&label=OpenSSF)](https://securityscorecards.dev/viewer/?uri=github.com/writerslogic/c2pa-text-binding) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/14415/badge)](https://www.bestpractices.dev/projects/14415) [![License](https://img.shields.io/github/license/writerslogic/c2pa-text-binding?style=flat-square&labelColor=20232a&color=007ec6&label=license)](https://github.com/writerslogic/c2pa-text-binding/blob/main/LICENSE-APACHE) [![Code of Conduct](https://img.shields.io/badge/code%20of%20conduct-Contributor%20Covenant%202.1-6a4c93?style=flat-square&labelColor=20232a)](https://github.com/writerslogic/c2pa-text-binding/blob/main/CODE_OF_CONDUCT.md) [![C2PA](https://img.shields.io/badge/standard-C2PA%20related-6a4c93?style=flat-square&labelColor=20232a)](https://c2pa.org/) [![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-Sponsor-EA4AAA?style=flat-square&labelColor=20232a)](https://github.com/sponsors/dcondrey) <a href="https://crates.io/crates/c2pa-text-binding"><img src="https://img.shields.io/crates/v/c2pa-text-binding.svg?style=flat-square&labelColor=20232a&color=007ec6" alt="crates.io"></a> <a href="https://docs.rs/c2pa-text-binding"><img src="https://img.shields.io/docsrs/c2pa-text-binding?style=flat-square&labelColor=20232a&color=007ec6" alt="docs.rs"></a>
+[![C2PA 2.5 | Compliant](https://img.shields.io/badge/C2PA_2.5-Compliant-2ea44f?style=flat-square)](https://spec.c2pa.org/specifications/specifications/2.5/specs/C2PA_Specification.html)
+<!-- repo-header:end -->
 
 ## Overview
 
-A concrete family of text soft-binding algorithms compatible with the [C2PA Soft Binding](https://spec.c2pa.org/) framework, each registered in the [C2PA soft binding algorithm list](https://github.com/c2pa-org/softbinding-algorithm-list). A soft binding derives a content-keyed value that survives reformatting, re-encoding, excerpting, and light editing, so a manifest is recoverable when the hard binding — a byte-exact hash — has been broken.
+A concrete family of text soft-binding algorithms compatible with the [C2PA 2.5 Soft Binding assertion](https://spec.c2pa.org/specifications/specifications/2.5/specs/C2PA_Specification.html#soft_binding_assertion) framework, each registered in the [C2PA soft binding algorithm list](https://github.com/c2pa-org/softbinding-algorithm-list). A soft binding derives a content-keyed value that survives reformatting, re-encoding, excerpting, and light editing, so a manifest is recoverable when the hard binding — a byte-exact hash — has been broken.
 
 | Module | Registered `alg` identifier | Kind |
 |---|---|---|
@@ -83,9 +90,15 @@ assert_eq!(tier, Confidence::Bound);
 # Ok::<(), c2pa_text_binding::Error>(())
 ```
 
-### Register with the Soft Binding Resolution API
+### Soft binding assertion and algorithm list
 
-These algorithms are registered in the [C2PA soft binding algorithm list](https://github.com/c2pa-org/softbinding-algorithm-list), so a `c2pa.soft-binding` assertion referencing them can drive [decentralized manifest recovery](https://spec.c2pa.org/).
+These algorithms are registered in the [C2PA soft binding algorithm list](https://github.com/c2pa-org/softbinding-algorithm-list). This crate produces and reads the `c2pa.soft-binding` assertion ([C2PA 2.5 soft binding assertion](https://spec.c2pa.org/specifications/specifications/2.5/specs/C2PA_Specification.html#soft_binding_assertion), schema in the [CDDL annex](https://spec.c2pa.org/specifications/specifications/2.5/specs/C2PA_Specification.html#cddl_annex_soft_binding)) that references them. It does not implement the Soft Binding Resolution API client; looking a manifest up from a value is left to the caller.
+
+#### Block value encoding
+
+`soft-binding.cddl` (2.5) types each block's `value` as `bstr`, and `SoftBinding::to_cbor` emits a CBOR byte string. `Block::value` holds the lowercase hex of those bytes in memory. Earlier releases of this crate emitted the hex as a CBOR text string for the `c2pa-rs` 0.89 reader, which typed `value` as text; `c2pa-rs` has since moved to bytes, and the text form is not conformant. `SoftBinding::from_cbor` accepts both forms. `SoftBinding::to_cbor_legacy_text` emits the old text form for readers that still require it.
+
+Text selector `start` and `end` offsets are 64-bit (`i64`), as the CDDL types them `int`.
 
 ## Transport Survivability Research
 
